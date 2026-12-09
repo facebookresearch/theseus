@@ -316,3 +316,101 @@ def test_flatten_dims(batch_size):
     torch.testing.assert_close(obj_unrolled.error(), obj_flattened.error())
     torch.testing.assert_close(lin_unrolled.b, lin_flattened.b)
     torch.testing.assert_close(lin_unrolled.AtA, lin_flattened.AtA)
+
+
+@pytest.mark.parametrize("batch_size", [1, 4])
+@pytest.mark.parametrize("gnc_cost", [False, True])
+def test_flatten_dims_batched_and_vectorized(batch_size, gnc_cost):
+    torch.manual_seed(0)
+    n = 10
+    data_x, data_y = _generate_data(num_points=n)
+    data_y = data_y + torch.randn(batch_size, n) * 0.05
+    ab = th.Vector(2, name="ab")
+
+    def residual_fn(optim_vars, aux_vars):
+        ab = optim_vars[0]
+        x, y = aux_vars
+        return y.tensor - _data_model(ab.tensor[:, :1], ab.tensor[:, 1:], x.tensor)
+
+    def make_robust_cf(cf, radius, mu, name, flatten_dims=False):
+        if gnc_cost:
+            return th.GNCRobustCostFunction(
+                cf,
+                th.GemanMcClureLoss,
+                log_loss_radius=radius,
+                gnc_control_val=mu,
+                name=name,
+                flatten_dims=flatten_dims,
+            )
+        return th.RobustCostFunction(
+            cf,
+            th.HuberLoss,
+            log_loss_radius=radius,
+            name=name,
+            flatten_dims=flatten_dims,
+        )
+
+    w = th.ScaleCostWeight(0.5)
+    radii_tensors = [
+        torch.rand(batch_size, 1) * 0.5 - 0.5,
+        torch.rand(batch_size, 1) * 0.5 - 0.5,
+    ]
+    mu_tensors = [
+        torch.rand(batch_size, 1) * 5.0 + 1.0,
+        torch.rand(batch_size, 1) * 5.0 + 1.0,
+    ]
+    ab_tensor = torch.rand((batch_size, 2))
+
+    # Unrolled objective: 1D robust cost functions (2 groups x n terms)
+    obj_unrolled = th.Objective()
+    th_inputs_unrolled = {"ab": ab_tensor}
+    for g in range(2):
+        radius_var = th.Variable(radii_tensors[g], name=f"r_u_{g}")
+        mu_var = th.Variable(mu_tensors[g], name=f"mu_u_{g}")
+        for i in range(n):
+            xi = th.Vector(1, name=f"x_{g}_{i}")
+            yi = th.Vector(1, name=f"y_{g}_{i}")
+            th_inputs_unrolled[f"x_{g}_{i}"] = data_x[:, i].view(1, 1)
+            th_inputs_unrolled[f"y_{g}_{i}"] = data_y[:, i : i + 1]
+            obj_unrolled.add(
+                make_robust_cf(
+                    th.AutoDiffCostFunction(
+                        (ab,), residual_fn, 1, aux_vars=(xi, yi), cost_weight=w
+                    ),
+                    radius_var,
+                    mu_var,
+                    name=f"rcf_u_{g}_{i}",
+                )
+            )
+    lin_unrolled = th.DenseLinearization(obj_unrolled)
+    obj_unrolled.update(th_inputs_unrolled)
+    lin_unrolled.linearize()
+
+    # Vectorized flattened objective: 2 n-dim cost functions with batched aux vars
+    obj_flattened = th.Objective()
+    th_inputs_flat = {"ab": ab_tensor}
+    for g in range(2):
+        xb = th.Vector(n, name=f"xb_{g}")
+        yb = th.Vector(n, name=f"yb_{g}")
+        radius_var = th.Variable(radii_tensors[g], name=f"r_f_{g}")
+        mu_var = th.Variable(mu_tensors[g], name=f"mu_f_{g}")
+        th_inputs_flat[f"xb_{g}"] = data_x
+        th_inputs_flat[f"yb_{g}"] = data_y
+        obj_flattened.add(
+            make_robust_cf(
+                th.AutoDiffCostFunction(
+                    (ab,), residual_fn, n, aux_vars=(xb, yb), cost_weight=w
+                ),
+                radius_var,
+                mu_var,
+                name=f"rcf_f_{g}",
+                flatten_dims=True,
+            )
+        )
+    lin_flattened = th.DenseLinearization(obj_flattened, vectorize=True)
+    obj_flattened.update(th_inputs_flat)
+    lin_flattened.linearize()
+
+    torch.testing.assert_close(obj_unrolled.error(), obj_flattened.error())
+    torch.testing.assert_close(lin_unrolled.b, lin_flattened.b)
+    torch.testing.assert_close(lin_unrolled.AtA, lin_flattened.AtA)

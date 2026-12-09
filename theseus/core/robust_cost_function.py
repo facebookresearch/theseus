@@ -137,6 +137,16 @@ class RobustCostFunction(CostFunction):
     def dim(self) -> int:
         return self.cost_function.dim()
 
+    def _expand_for_flatten(self, tensor: torch.Tensor) -> torch.Tensor:
+        if (
+            self.flatten_dims
+            and self.dim() > 1
+            and tensor.ndim > 0
+            and tensor.shape[0] > 1
+        ):
+            return tensor.repeat_interleave(self.dim(), dim=0)
+        return tensor
+
     def _copy_impl(self, new_name: Optional[str] = None) -> "RobustCostFunction":
         return RobustCostFunction(
             self.cost_function.copy(),
@@ -147,10 +157,14 @@ class RobustCostFunction(CostFunction):
         )
 
     def _evaluate_loss(self, squared_norm: torch.Tensor) -> torch.Tensor:
-        return self.loss.evaluate(squared_norm, self.log_loss_radius.tensor)
+        return self.loss.evaluate(
+            squared_norm, self._expand_for_flatten(self.log_loss_radius.tensor)
+        )
 
     def _linearize(self, squared_norm: torch.Tensor) -> torch.Tensor:
-        return self.loss.linearize(squared_norm, self.log_loss_radius.tensor)
+        return self.loss.linearize(
+            squared_norm, self._expand_for_flatten(self.log_loss_radius.tensor)
+        )
 
     @property
     def weight(self) -> CostWeight:
@@ -201,15 +215,15 @@ class GNCRobustCostFunction(RobustCostFunction):
     def _evaluate_loss(self, squared_norm: torch.Tensor) -> torch.Tensor:
         return self.loss.evaluate(  # type: ignore
             squared_norm,
-            self.log_loss_radius.tensor,
-            self.gnc_control_val.tensor,
+            self._expand_for_flatten(self.log_loss_radius.tensor),
+            self._expand_for_flatten(self.gnc_control_val.tensor),
         )
 
     def _linearize(self, squared_norm: torch.Tensor) -> torch.Tensor:
         return self.loss.linearize(  # type: ignore
             squared_norm,
-            self.log_loss_radius.tensor,
-            self.gnc_control_val.tensor,
+            self._expand_for_flatten(self.log_loss_radius.tensor),
+            self._expand_for_flatten(self.gnc_control_val.tensor),
         )
 
     def _copy_impl(self, new_name: Optional[str] = None) -> "GNCRobustCostFunction":

@@ -243,14 +243,12 @@ class QuasiStaticPushingPlanar(CostFunction):
         # Computing jacobians
         V_exp = V.view(-1, 1, 3, 1)
         D_exp = D.view(-1, 1, 3, 3)
-        sum_str = "bdij,bdjk->bdik"
-
         J_D_o2, J_D_e2 = J_D
         J_V_o1, J_V_o2 = J_V
         J_Vp_o2, J_Vp_e1, J_Vp_e2 = J_Vp
 
         def _get_J_err_var_(J_D_var_, J_V_var_, J_Vp_var_):
-            # After einsum, each result is a tensor with size:
+            # Each matrix product has size:
             #   batch_size x se2_dim x 3 x 1
             # so that after all terms are summed,
             # J_err_var_[b, d] is a (3, 1) vector derivative of
@@ -261,9 +259,9 @@ class QuasiStaticPushingPlanar(CostFunction):
             # shape.
             J_err_var_ = torch.zeros_like(J_V_o1)
             if J_D_var_ is not None:
-                J_err_var_ += torch.einsum(sum_str, J_D_var_, V_exp)
+                J_err_var_ += torch.matmul(J_D_var_, V_exp)
             if J_V_var_ is not None:
-                J_err_var_ += torch.einsum(sum_str, D_exp, J_V_var_)
+                J_err_var_ += torch.matmul(D_exp, J_V_var_)
             if J_Vp_var_ is not None:
                 J_err_var_ += -J_Vp_var_
             return J_err_var_.squeeze(3).permute(0, 2, 1)
